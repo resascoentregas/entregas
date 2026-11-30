@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Asistente Entregas → WhatsApp (garantías)
 // @namespace    resascoentregas
-// @version      1.1
+// @version      1.2
 // @description  Manda sola la felicitación con la foto de garantía por WhatsApp Web a los clientes entregados cuya cita se mandó desde la PC.
 // @match        https://web.whatsapp.com/*
 // @noframes
@@ -17,7 +17,7 @@
 
 (function () {
   'use strict';
-  const VER = '1.1';
+  const VER = '1.2';
   const CADA = 60000;              // revisa cada 1 minuto si hay garantías para mandar
   const HORARIO = [8, 21];         // solo manda de 8 a 21 hs (nunca de noche)
   const espera = ms => new Promise(r => setTimeout(r, ms));
@@ -79,15 +79,28 @@
     return new File([u8], 'garantia.jpg', { type: tipo });
   }
 
+  // la vista previa de la foto: tiene que verse la imagen y su cuadro de comentario (si no, no se manda nada)
+  const vistaFoto = () => { const img = [...document.querySelectorAll('img[src^="blob:"]')].some(visible); const c = cajaComentario(); return img && c ? c : null; };
+  async function adjuntarFoto(caja) {
+    const file = await fotoGarantia(), dt = () => { const d = new DataTransfer(); d.items.add(file); return d; };
+    // 1) por el botón de adjuntar → "Fotos y videos" (lo más fiable en el WhatsApp Web nuevo)
+    const clip = [...document.querySelectorAll('[data-icon="plus"],[data-icon="plus-rounded"],[data-icon="attach-menu-plus"],[data-icon="clip"],[aria-label="Adjuntar"],[aria-label="Attach"]')].find(visible);
+    if (clip) { (clip.closest('[role="button"],button') || clip).click(); await espera(900); }
+    const inp = [...document.querySelectorAll('input[type="file"]')].find(i => /image/.test(i.accept || ''));
+    if (inp) { inp.files = dt().files; inp.dispatchEvent(new Event('change', { bubbles: true })); if (await esperar(vistaFoto, 8000)) return; }
+    else if (clip) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await espera(400); }
+    // 2) si no, pegarla en el chat como antes
+    pegar(caja, dt());
+  }
+
   /* ---------- Un envío: abre el chat del cliente, pega la foto, escribe el texto y toca Enviar ---------- */
   async function enviar(job) {
     estado('Mandando la garantía a ' + job.cliente + '…');
     const caja = await esperar(() => numeroInvalido() ? 'mal' : cajaChat(), 45000);
     if (!caja || caja === 'mal') throw new Error(caja === 'mal' ? 'WhatsApp dice que el número no es válido (' + job.tel + ')' : 'No se abrió el chat del cliente');
     await espera(1500);
-    const dt = new DataTransfer(); dt.items.add(await fotoGarantia());
-    pegar(caja, dt);
-    const com = await esperar(cajaComentario, 15000); if (!com) throw new Error('No se abrió la vista de la foto');
+    await adjuntarFoto(caja);
+    const com = await esperar(vistaFoto, 15000); if (!com) throw new Error('No se pudo adjuntar la foto (no se mandó nada)');
     await espera(700);
     const tx = new DataTransfer(); tx.setData('text/plain', job.texto); pegar(com, tx);
     await espera(900);
